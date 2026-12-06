@@ -8,27 +8,13 @@ DISPLAY = {"comida": "comida del gato"}
 # Género y número de los nombres, para usar el artículo correcto en los mensajes
 FEMININE = {"cocina", "pileta", "llave", "regadera", "planta", "comida", "cama", "macetas"}
 PLURAL = {"guantes", "cultivos", "macetas"}
-MASS = {"comida"}  
+MASS = {"comida"}  # no se cuenta: "la comida del gato", pero no "una comida del gato"
 
 # Al leer una acción se ignoran los artículos y se unifican algunas palabras
 ARTICLES = {"el", "la", "los", "las", "un", "una"}
-REPLACEMENTS = {
-    "al": "a", "del": "de", "cajon": "cajón",
-    # vegetales, verduras y cultivos son lo mismo
-    "vegetales": "cultivos", "vegetal": "cultivos",
-    "verduras": "cultivos", "verdura": "cultivos",
-    "cultivo": "cultivos",
-}
+REPLACEMENTS = {"al": "a", "del": "de", "jardin": "jardín", "cajon": "cajón"}
 # Frases que se reemplazan por el nombre interno del objeto
-# (el orden importa: primero las frases más largas)
-ALIASES = {
-    "comida de gato": "comida",
-    "recipiente de comida": "comedero",
-    "recipiente comida": "comedero",
-    "recipiente": "comedero",
-    "tazón": "comedero",
-    "tazon": "comedero",
-}
+ALIASES = {"comida de gato": "comida"}
 
 # Lo que se puede cosechar en el huerto
 HARVEST_TARGETS = {"huerto", "cultivos"}
@@ -38,11 +24,11 @@ ROOM_TEXT = {
     "pasillo": "Una larga alfombra roja cubre el piso.",
     "dormitorio": "El cuarto es cálido y tranquilo.",
     "cocina": "El piso a cuadros beige huele a lavanda.",
-    "patio": "El pasto brilla bajo el sol y, en el medio, hay un huerto muy prolijo.",
-    "invernadero": "El aire es cálido y húmedo. Sobre un estante hay varias plantas.",
+    "jardín": "El pasto brilla bajo el sol y, en el medio, hay un huerto muy prolijo.",
+    "invernadero": "El aire es cálido y húmedo. Sobre un estante hay tres macetas.",
 }
 
-# Mensajes al agarrar cada cosa 
+# Mensajes al agarrar cada cosa (si no está acá, se usa uno genérico)
 PICKUP_TEXT = {
     "llave": "Agarraste la llave. Es pequeña y parece encajar en alguna cerradura.",
     "regadera": "Agarraste la regadera. Está vacía: habrá que llenarla.",
@@ -52,7 +38,7 @@ PICKUP_TEXT = {
 
 
 def the(name: str) -> str:
-    """Devuelve, por ejemplo, 'la cocina', 'el patio' o 'los guantes'."""
+    """Devuelve, por ejemplo, 'la cocina', 'el jardín' o 'los guantes'."""
     text = DISPLAY.get(name, name)
     if name in PLURAL:
         article = "las " if name in FEMININE else "los "
@@ -74,7 +60,7 @@ def one(name: str) -> str:
 
 
 def to_the(name: str) -> str:
-    """Devuelve, por ejemplo, 'a la cocina' o 'al patio'."""
+    """Devuelve, por ejemplo, 'a la cocina' o 'al jardín'."""
     return ("a la " if name in FEMININE else "al ") + name
 
 
@@ -98,13 +84,13 @@ class MyGame:
     Ambiente en lenguaje natural inspirado en ScienceWorld.
 
     Objetivos: regar la planta del invernadero, alimentar al gato,
-    acariciarlo, cosechar los cultivos del huerto y guardarlos en el armario
-    de la cocina.
+    acariciarlo, cosechar los cultivos del huerto y comer una ensalada
+    hecha con esos cultivos (lavados antes en la pileta).
 
     Mapa:
         dormitorio -- pasillo -- cocina
                          |
-                        patio -- invernadero
+                       jardín -- invernadero
 
     Acciones de observación:
         mirar | inventario | examinar <objeto>
@@ -113,30 +99,28 @@ class MyGame:
         abrir puerta a <habitación> | ir a <habitación>
         destrabar <mueble> | abrir <mueble> | agarrar <objeto>
         concentrarse en <objeto>   (hace falta antes de abrir, destrabar,
-                                    llenar la regadera, regar, cosechar,
-                                    guardar, llenar el comedero y acariciar)
+                                    llenar la regadera, lavar, regar y cosechar)
         llenar regadera | regar planta | recoger cultivos
-        guardar <objeto> en <mueble>
-        llenar comedero con comida   (también vale: tazón, recipiente de comida)
-        acariciar gato (concentrado en el gato)
+        lavar cultivos | hacer ensalada
+        alimentar gato | acariciar gato
     """
 
     def __init__(self):
         """Crea el estado inicial del juego."""
         # Habitación -> habitaciones conectadas por una puerta
         self.rooms = {
-            "pasillo": ["cocina", "dormitorio", "patio"],
+            "pasillo": ["cocina", "dormitorio", "jardín"],
             "cocina": ["pasillo"],
             "dormitorio": ["pasillo"],
-            "patio": ["pasillo", "invernadero"],
-            "invernadero": ["patio"],
+            "jardín": ["pasillo", "invernadero"],
+            "invernadero": ["jardín"],
         }
 
         # Cosas fijas de cada habitación
         self.furniture = {
             "cocina": ["armario", "pileta"],
             "dormitorio": ["cajón", "cama", "gato", "comedero", "bebedero"],
-            "patio": ["huerto"],
+            "jardín": ["huerto"],
             "invernadero": ["macetas", "planta"],
         }
 
@@ -157,17 +141,20 @@ class MyGame:
         self.cat_petted = False
         self.harvested = False
         self.watered = False
-        self.stored = False  # los cultivos ya se guardaron en el armario
+        self.washed = False
+        self.salad_eaten = False
         self.focus = None  # objeto en el que el jugador está concentrado
         self.done = False
 
     def step(self, action: str) -> (str, bool):
-
+        """
+        Función de transición: ejecuta `action` y devuelve
+        (percepción textual, True si el juego terminó).
+        """
         if self.done:
             return "El juego ya terminó. Creá un nuevo MyGame() para jugar otra vez.", True
 
         original = action.strip()
-
         words = action.lower().split()
         action = " ".join(REPLACEMENTS.get(w, w) for w in words if w not in ARTICLES)
         for phrase, name in ALIASES.items():
@@ -180,15 +167,16 @@ class MyGame:
             (r"examinar (.+)", self._examine),
             (r"abrir puerta (?:(?:a|de|hacia) )?(.+)", self._open_door),
             (r"(?:ir|entrar|pasar) (?:(?:a|hacia) )?(.+)", self._go_to),
-            (r"(?:destrabar|desbloquear|usar llave(?: en)?) (.+)", self._unlock),
+            (r"(?:destrabar|desbloquear) (.+)", self._unlock),
             (r"abrir (.+)", self._open_container),
             (r"(?:agarrar|tomar|recoger|recojer) (.+)", self._pick_up),
             (r"cosechar (.+)", self._harvest),
             (r"(?:concentrarse|concentrarme|concentrar|enfocarse) (?:en )?(.+)", self._focus_on),
-            (r"(?:guardar|meter|poner|dejar) (.+?) en (.+)", self._store),
-            (r"llenar (.+?) con comida", self._fill_bowl),
+            (r"lavar (.+)", self._wash),
+            (r"(?:hacer|preparar|armar|comer) ensalada", self._make_salad),
             (r"llenar (.+)", self._fill),
             (r"regar (.+)", self._water),
+            (r"(?:alimentar|dar de comer) (?:a )?(.+)", self._feed),
             (r"(?:acariciar|mimar) (?:a )?(.+)", self._pet),
         ]
 
@@ -204,8 +192,8 @@ class MyGame:
                     self.done = True
                     perception += (
                         "\n\n¡Felicitaciones, ganaste! Regaste la planta, alimentaste "
-                        "al gato, lo acariciaste, cosechaste el huerto y guardaste "
-                        "los cultivos en el armario."
+                        "al gato, lo acariciaste, cosechaste el huerto y te comiste "
+                        "una ensalada bien fresca."
                     )
                 return perception, self.done
 
@@ -279,7 +267,7 @@ class MyGame:
             ("Alimentar al gato", self.cat_fed),
             ("Acariciar al gato", self.cat_petted),
             ("Cosechar los cultivos del huerto", self.harvested),
-            ("Guardar los cultivos en el armario", self.stored),
+            ("Lavar los cultivos y comer una ensalada", self.salad_eaten),
         ]
 
     # ---------- Acciones de observación ----------
@@ -302,6 +290,8 @@ class MyGame:
         if not self.inventory:
             return "Tu inventario está vacío."
         names = [DISPLAY.get(i, i) for i in self.inventory]
+        if self.washed:
+            names = ["cultivos lavados" if n == "cultivos" else n for n in names]
         return "En tu inventario tenés: " + ", ".join(names) + "."
 
     def _examine(self, obj: str) -> str:
@@ -335,8 +325,10 @@ class MyGame:
             "llave": "Una llave pequeña.",
             "comida": "Una bolsita con comida para gatos.",
             "guantes": "Unos guantes de jardinería, gruesos y resistentes.",
-            "cultivos": ("Lechugas, zanahorias, tomates y repollos morados recién "
-                         "cosechados."),
+            "cultivos": ("Lechugas, zanahorias, tomates y repollos morados, limpios y "
+                         "relucientes." if self.washed else
+                         "Lechugas, zanahorias, tomates y repollos morados recién "
+                         "cosechados. Todavía tienen tierra."),
             "pileta": "Una pileta con agua corriente.",
             "comedero": ("Un comedero rojo con comida." if self.cat_fed
                          else "Un comedero rojo. Está vacío."),
@@ -420,26 +412,7 @@ class MyGame:
             return f"Acción inválida: no podés agarrar {the(obj)}."
         return f"Acción inválida: no hay '{obj}' acá para agarrar."
 
-    def _store(self, obj: str, name: str) -> str:
-        container = self._container_here(name)
-        if container is None:
-            return f"Acción inválida: no hay '{name}' para guardar cosas acá."
-        if obj not in self.inventory:
-            return f"Acción inválida: no tenés '{obj}' en tu inventario."
-        if not container["open"]:
-            return f"Acción inválida: {the(name)} está cerrado. Abrilo primero."
-        problem = self._needs_focus(name)
-        if problem:
-            return problem
-        self.inventory.remove(obj)
-        container["items"].append(obj)
-        if obj == "cultivos" and name == "armario":
-            self.stored = True
-        return f"Guardaste {the(obj)} en {the(name)}."
-
     def _fill(self, obj: str) -> str:
-        if obj == "comedero":
-            return self._fill_bowl(obj)
         if obj != "regadera" or obj not in self.inventory:
             return "Acción inválida: solo podés llenar una regadera que tengas en el inventario."
         if "pileta" not in self._visible_objects():
@@ -450,7 +423,7 @@ class MyGame:
         if problem:
             return problem
         self.can_is_full = True
-        return "Llenaste la regadera con agua de la pileta."
+        return "Llenaste la regadera con agua de la pileta. ¡Ya pesa!"
 
     def _water(self, obj: str) -> str:
         if obj == "macetas" and "macetas" in self._visible_objects():
@@ -468,21 +441,16 @@ class MyGame:
 
     # ---------- El gato y el huerto ----------
 
-    def _fill_bowl(self, obj: str) -> str:
-        if obj != "comedero":
-            return "Acción inválida: con comida solo podés llenar el comedero del gato."
-        if obj not in self._visible_objects():
-            return "Acción inválida: acá no hay ningún comedero."
+    def _feed(self, name: str) -> str:
+        if name != "gato" or name not in self._visible_objects():
+            return f"Acción inválida: no hay '{name}' para alimentar acá."
         if self.cat_fed:
-            return "Acción inválida: el comedero ya está lleno y el gato ya comió."
+            return "Acción inválida: el gato ya comió y está satisfecho."
         if "comida" not in self.inventory:
             return "Acción inválida: necesitás la comida del gato en tu inventario."
-        problem = self._needs_focus("comedero")
-        if problem:
-            return problem
         self.inventory.remove("comida")
         self.cat_fed = True
-        return ("Llenaste el comedero con la comida del gato. El gato se despierta, "
+        return ("Serviste la comida del gato en el comedero. El gato se despierta, "
                 "se estira y empieza a comer con ganas.")
 
     def _pet(self, name: str) -> str:
@@ -490,9 +458,6 @@ class MyGame:
             return f"Acción inválida: no hay '{name}' para acariciar acá."
         if self.cat_petted:
             return "El gato sigue ronroneando, muy contento con tus caricias."
-        problem = self._needs_focus("gato")
-        if problem:
-            return problem
         self.cat_petted = True
         if self.cat_fed:
             return "Acariciás al gato mientras termina de comer. ¡El gato empezó a ronronear!"
@@ -513,7 +478,7 @@ class MyGame:
         return ("Te ponés los guantes y cosechás lechugas, zanahorias, tomates y repollos "
                 "morados. Guardaste los cultivos en tu inventario.")
 
-    # ---------- Concentrarse ----------
+    # ---------- Concentrarse, lavar y cocinar ----------
 
     def _focus_on(self, name: str) -> str:
         if name == "cultivos" and "cultivos" not in self.inventory:
@@ -522,6 +487,32 @@ class MyGame:
             return f"Acción inválida: no hay '{name}' acá para concentrarse."
         self.focus = name
         return f"Te concentrás en {the(name)}."
+
+    def _wash(self, obj: str) -> str:
+        if obj != "cultivos" or obj not in self.inventory:
+            return "Acción inválida: solo podés lavar cultivos que tengas en el inventario."
+        if "pileta" not in self._visible_objects():
+            return "Acción inválida: acá no hay agua para lavarlos."
+        if self.washed:
+            return "Acción inválida: los cultivos ya están lavados."
+        problem = self._needs_focus("pileta")
+        if problem:
+            return problem
+        self.washed = True
+        return "Lavás los cultivos bajo el agua de la pileta. Quedan limpios y relucientes."
+
+    def _make_salad(self) -> str:
+        if "pileta" not in self._visible_objects():
+            return "Acción inválida: la ensalada se prepara en la cocina."
+        if "cultivos" not in self.inventory:
+            return "Acción inválida: necesitás los cultivos del huerto para hacer la ensalada."
+        if not self.washed:
+            return ("Acción inválida: los cultivos todavía tienen tierra. "
+                    "Lavalos primero en la pileta.")
+        self.inventory.remove("cultivos")
+        self.salad_eaten = True
+        return ("Cortás las lechugas, zanahorias, tomates y repollos ya lavados, los "
+                "mezclás en un bol y te comés la ensalada en el momento.")
 
     # ---------- Ayuda ----------
 
@@ -539,12 +530,11 @@ class MyGame:
             "PUERTAS: " + ", ".join(doors),
             "ACCIONES:",
             "  mirar, inventario, examinar X, abrir puerta a X, ir a X,",
-            "  concentrarse en X, destrabar X (o usar llave en X), abrir X,",
-            "  agarrar X, llenar regadera, regar planta,",
-            "  recoger cultivos (o verduras, vegetales), guardar X en Y,",
-            "  llenar comedero con comida (o tazón), acariciar gato, salir",
-            "TIP: para abrir, destrabar, llenar, regar, cosechar o guardar,",
-            "primero hay que concentrarse en el objeto (ej: concentrarse en pileta).",
+            "  concentrarse en X, destrabar X, abrir X, agarrar X, llenar regadera,",
+            "  regar planta, recoger cultivos, lavar cultivos, hacer ensalada,",
+            "  alimentar gato, acariciar gato, salir",
+            "TIP: para abrir, destrabar, llenar, lavar, regar o cosechar,",
+            "  primero hay que concentrarse en el objeto (ej: concentrarse en pileta).",
             "METAS:",
         ]
         for goal, achieved in self._goals():
@@ -578,7 +568,7 @@ if __name__ == "__main__":
     print(banner(
         "¡Bienvenido!\n"
         "Tu misión: regar la planta del invernadero, alimentar al gato, "
-        "acariciarlo, cosechar el huerto y guardar lo cosechado en el armario.\n"
+        "acariciarlo, cosechar el huerto y comer una ensalada con lo cosechado.\n"
         "Tip: empezá mirando alrededor ('mirar')."
     ))
     user_command = input(A).strip().lower()
